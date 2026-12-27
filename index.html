@@ -152,8 +152,9 @@
   // ----- game state -----
   const BLOCK_H = 34;
   const START_W = () => Math.min(W * 0.55, 240);
-  let state, tower, current, fallen, camY, score, best, combo,
-      speed, slowTimer, golden, gameOverMsgs;
+  let state = "menu", tower = [], current = null, fallen = [], camY = 0,
+      score = 0, best, combo = 0, speed = 400, slowTimer = 0, golden = false,
+      gameOverMsgs;
 
   best = +(localStorage.getItem("towerBlocksBest") || 0);
   bestEl.textContent = "Best: " + best;

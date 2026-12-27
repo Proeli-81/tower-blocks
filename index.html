@@ -298,7 +298,7 @@
 
   function draw() {
     ctx.clearRect(0, 0, W, H);
-    const baseY = H - 90 - camY;   // world y=0 sits near the bottom
+    const baseY = H - 90 + camY;   // world y=0 sits near the bottom; camera slides down as the tower grows
 
     // tower shadow / ground glow
     const g = ctx.createRadialGradient(W / 2, baseY + 30, 10, W / 2, baseY + 30, 220);
@@ -376,7 +376,7 @@
       f.y += f.vy * dt;
       f.rot = (f.rot || 0) + (f.vr || 0) * dt;
     }
-    fallen = fallen.filter(f => (camY + f.y) < H + 200);
+    fallen = fallen.filter(f => (camY + f.y) < 300);
 
     draw();
     requestAnimationFrame(loop);

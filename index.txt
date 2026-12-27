@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>🎮 Andreas' Arcade</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; }
+  body {
+    font-family: system-ui, -apple-system, sans-serif;
+    background: linear-gradient(160deg, #1b2140 0%, #0f1220 80%);
+    color: #fff;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+    user-select: none;
+  }
+  header { text-align: center; margin-bottom: 28px; margin-top: 10px; }
+  h1 { font-size: 30px; letter-spacing: 1px; }
+  header p { color: rgba(255,255,255,.55); font-size: 14px; margin-top: 6px; }
+  .grid {
+    width: 100%;
+    max-width: 420px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  a.game {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    text-decoration: none;
+    color: #fff;
+    background: rgba(255,255,255,.08);
+    border: 1px solid rgba(255,255,255,.12);
+    border-radius: 18px;
+    padding: 18px 20px;
+  }
+  a.game:active { transform: scale(.97); background: rgba(255,255,255,.14); }
+  .game .emoji {
+    font-size: 40px;
+    width: 64px; height: 64px;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(255,255,255,.08);
+    border-radius: 14px;
+    flex-shrink: 0;
+  }
+  .game .info { flex: 1; min-width: 0; }
+  .game .info h2 { font-size: 18px; }
+  .game .info p { font-size: 13px; color: rgba(255,255,255,.6); margin-top: 4px; line-height: 1.4; }
+  .game .arrow { color: rgba(255,255,255,.35); font-size: 22px; }
+  .soon { opacity: .45; }
+  footer { margin-top: auto; padding-top: 28px; color: rgba(255,255,255,.35); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎮 Andreas' Arcade</h1>
+  <p>Pick a game and play</p>
+</header>
+<div class="grid">
+  <a class="game" href="tower-blocks.html">
+    <div class="emoji">🏗️</div>
+    <div class="info">
+      <h2>Tower Blocks</h2>
+      <p>Stack the blocks higher and higher — don't let the tower fall!</p>
+    </div>
+    <div class="arrow">›</div>
+  </a>
+  <!-- Add new games here: copy a game card, change href to "yourgame.html",
+       update emoji, title and description. Remove or reuse the placeholder below. -->
+  <a class="game soon" href="#" onclick="return false">
+    <div class="emoji">❓</div>
+    <div class="info">
+      <h2>Coming soon</h2>
+      <p>Your next game idea lives here.</p>
+    </div>
+    <div class="arrow">›</div>
+  </a>
+</div>
+<footer>Hosted on GitHub Pages · Made with Vibe</footer>
+</body>
+</html>

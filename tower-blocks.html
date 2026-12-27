@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>Tower Blocks</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; overflow: hidden; touch-action: manipulation; }
+  body {
+    font-family: system-ui, -apple-system, sans-serif;
+    background: #0f1220;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    user-select: none;
+  }
+  #game {
+    display: block;
+    width: 100vw;
+    height: 100dvh;
+    background: linear-gradient(#1b2140, #0f1220 70%);
+  }
+  #hud {
+    position: fixed;
+    top: max(12px, env(safe-area-inset-top));
+    left: 0; right: 0;
+    text-align: center;
+    pointer-events: none;
+  }
+  #score {
+    font-size: 52px;
+    font-weight: 800;
+    color: #fff;
+    text-shadow: 0 2px 12px rgba(0,0,0,.5);
+  }
+  #best {
+    font-size: 14px;
+    color: rgba(255,255,255,.55);
+    margin-top: 2px;
+  }
+  #combo {
+    height: 20px;
+    font-size: 14px;
+    font-weight: 700;
+    color: #ffd166;
+    margin-top: 4px;
+    opacity: 0;
+    transition: opacity .2s;
+  }
+  .overlay {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    background: rgba(10, 12, 26, .78);
+    backdrop-filter: blur(4px);
+    z-index: 10;
+  }
+  .overlay h1 { color: #fff; font-size: 34px; letter-spacing: 1px; }
+  .overlay p { color: rgba(255,255,255,.75); font-size: 15px; max-width: 320px; text-align: center; line-height: 1.5; padding: 0 24px; }
+  .overlay .big { font-size: 60px; font-weight: 800; color: #ffd166; }
+  .btn {
+    pointer-events: auto;
+    background: #ffd166;
+    color: #1a1a2e;
+    border: none;
+    border-radius: 14px;
+    padding: 14px 38px;
+    font-size: 18px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .btn:active { transform: scale(.96); }
+  .pu-list { font-size: 13px; color: rgba(255,255,255,.6); text-align: left; line-height: 1.8; }
+  .pu-list b { color: #ffd166; }
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 18%;
+    transform: translateX(-50%);
+    color: #fff;
+    font-weight: 800;
+    font-size: 17px;
+    background: rgba(255,209,102,.25);
+    border: 1px solid rgba(255,209,102,.6);
+    padding: 8px 16px;
+    border-radius: 20px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .25s, transform .25s;
+    z-index: 5;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(-8px); }
+  .hidden { display: none !important; }
+  .diff { display: flex; gap: 10px; }
+  .diffBtn {
+    pointer-events: auto;
+    background: rgba(255,255,255,.12);
+    color: #fff;
+    border: none;
+    border-radius: 10px;
+    padding: 10px 18px;
+    font-size: 15px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .diffBtn.active { background: #ffd166; color: #1a1a2e; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+  <div id="score">0</div>
+  <div id="best">Best: 0</div>
+  <div id="combo"></div>
+</div>
+<div id="toast" class="toast"></div>
+
+<div id="startScreen" class="overlay">
+  <h1>🏗️ TOWER BLOCKS</h1>
+  <p>Tap anywhere to drop the moving block.<br>Line it up perfectly — the tower<br>gets narrower with every miss!</p>
+  <div class="pu-list">
+    ⭐ <b>Perfect stack</b> → combo points &amp; the tower regrows wider<br>
+    🐌 <b>Slow-mo block</b> → the next block moves in slow motion<br>
+    🌟 <b>Golden block</b> → double points
+  </div>
+  <div class="diff" id="diff">
+    <button class="diffBtn" data-d="easy">🐢 Easy</button>
+    <button class="diffBtn" data-d="normal">Normal</button>
+    <button class="diffBtn" data-d="hard">🔥 Hard</button>
+  </div>
+  <button class="btn" id="startBtn">PLAY</button>
+</div>
+
+<div id="gameOverScreen" class="overlay hidden">
+  <h1>💥 TOWER DOWN!</h1>
+  <div class="big" id="finalScore">0</div>
+  <p id="gameOverMsg">Nice try!</p>
+  <button class="btn" id="retryBtn">PLAY AGAIN</button>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const scoreEl = document.getElementById("score");
+  const bestEl = document.getElementById("best");
+  const comboEl = document.getElementById("combo");
+  const toastEl = document.getElementById("toast");
+  const startScreen = document.getElementById("startScreen");
+  const gameOverScreen = document.getElementById("gameOverScreen");
+  const finalScoreEl = document.getElementById("finalScore");
+  const gameOverMsg = document.getElementById("gameOverMsg");
+
+  let W, H, DPR;
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = W * DPR; canvas.height = H * DPR;
+    canvas.style.width = W + "px"; canvas.style.height = H + "px";
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  // ----- game state -----
+  const BLOCK_H = 34;
+  const START_W = () => Math.min(W * 0.55, 240);
+  let state = "menu", tower = [], current = null, fallen = [], camY = 0,
+      score = 0, best, combo = 0, speed = 400, slowTimer = 0, golden = false,
+      gameOverMsgs;
+
+  best = +(localStorage.getItem("towerBlocksBest") || 0);
+  bestEl.textContent = "Best: " + best;
+
+  let diff = localStorage.getItem("towerBlocksDiff") || "normal";
+  const diffBtns = document.querySelectorAll(".diffBtn");
+  function setDiff(d) {
+    diff = d;
+    localStorage.setItem("towerBlocksDiff", d);
+    diffBtns.forEach(b => b.classList.toggle("active", b.dataset.d === d));
+  }
+  diffBtns.forEach(b => b.addEventListener("click", () => setDiff(b.dataset.d)));
+  setDiff(diff);
+
+  gameOverMsgs = [
+    "Gravity: 1, You: 0.",
+    "The tower had a great run.",
+    "So close to architectural fame!",
+    "It wobbled… then it gave up.",
+  ];
+
+  function newGame() {
+    state = "playing";
+    score = 0; combo = 0; camY = 0; slowTimer = 0; golden = false;
+    speed = Math.min(W, 400) * 0.9;
+    fallen = [];
+    const w = START_W();
+    tower = [{ x: W / 2 - w / 2, y: 0, w, hue: 200 }];
+    for (let i = 1; i < 5; i++) tower.push({ x: W / 2 - w / 2, y: -i * BLOCK_H, w, hue: 200 });
+    spawn();
+    updateScore();
+  }
+
+  function spawn() {
+    const top = tower[tower.length - 1];
+    const dir = tower.length % 2 === 0 ? 1 : -1;
+    const power = Math.random();
+    golden = power < 0.12;                       // ~12% golden
+    const slow = !golden && power < 0.22;        // ~10% slow-mo
+    current = {
+      x: dir === 1 ? -top.w : W,
+      y: top.y - BLOCK_H,
+      w: top.w,
+      dir,
+      hue: (tower.length * 24) % 360,
+      golden, slow,
+      t: 0
+    };
+  }
+
+  function currentSpeed() {
+    const ramp = 1 + Math.min(tower.length * 0.045, 1.6);
+    const diffMult = { easy: 0.55, normal: 1, hard: 1.5 }[diff];
+    return speed * ramp * diffMult * (current.slow ? 0.45 : 1);
+  }
+
+  function drop() {
+    if (state !== "playing") return;
+    const top = tower[tower.length - 1];
+    const overlapL = Math.max(current.x, top.x);
+    const overlapR = Math.min(current.x + current.w, top.x + top.w);
+    const overlap = overlapR - overlapL;
+
+    if (overlap <= 0) { // total miss
+      fallen.push({ ...current, vy: 0, vr: (Math.random() - .5) * 6 });
+      return gameOver();
+    }
+
+    const perfect = Math.abs(current.x - top.x) < 7;
+    if (perfect) {
+      current.x = top.x;
+      combo++;
+      let gained = 10 + (combo - 1) * 5;
+      // quirk: 3 perfects in a row regrow the tower width
+      if (combo >= 3 && top.w < START_W()) {
+        top.w = Math.min(top.w * 1.25, START_W());
+        top.x = W / 2 - top.w / 2;
+        current.w = top.w;
+        current.x = top.x;
+        toast("⭐ PERFECT — TOWER REGROWS!");
+        combo = 1; // streak continues, next regrow needs 3 more perfects
+      } else {
+        toast(combo > 1 ? "⭐ PERFECT x" + combo + "  +" + gained : "⭐ PERFECT  +10");
+      }
+      gained = 10 + (combo - 1) * 5;
+      if (current.golden) gained *= 2;
+      score += gained;
+      if (current.golden) toast("🌟 GOLDEN!  +" + gained);
+      tower.push({ ...current });
+      updateScore();
+      spawn();
+      return;
+    }
+
+    combo = 0;
+    comboEl.style.opacity = 0;
+    // slice: keep the overlap, the rest falls
+    const cutW = current.w - overlap;
+    const fallingPiece = current.x < top.x
+      ? { x: current.x, w: cutW }                     // missed on the left
+      : { x: overlapR, w: cutW };                     // missed on the right
+    fallen.push({
+      x: fallingPiece.x, y: current.y, w: fallingPiece.w,
+      hue: current.hue, golden: current.golden, vy: 0, vr: (current.x < top.x ? -1 : 1) * (2 + Math.random() * 3)
+    });
+    let gained = 5;
+    if (current.golden) { gained = 10; toast("🌟 GOLDEN!  +10"); }
+    score += gained;
+    tower.push({ x: overlapL, y: current.y, w: overlap, hue: current.hue, golden: current.golden });
+    updateScore();
+    spawn();
+    if (overlap < 10) { /* razor thin! */ toast("😱 RAZOR THIN!"); }
+  }
+
+  function gameOver() {
+    state = "over";
+    if (score > best) {
+      best = score;
+      localStorage.setItem("towerBlocksBest", best);
+      bestEl.textContent = "Best: " + best;
+      gameOverMsg.textContent = "🏆 NEW BEST SCORE!";
+    } else {
+      gameOverMsg.textContent = gameOverMsgs[Math.floor(Math.random() * gameOverMsgs.length)];
+    }
+    finalScoreEl.textContent = score;
+    setTimeout(() => gameOverScreen.classList.remove("hidden"), 550);
+  }
+
+  function updateScore() {
+    scoreEl.textContent = score;
+    if (combo > 1) {
+      comboEl.textContent = "🔥 " + combo + "x streak";
+      comboEl.style.opacity = 1;
+    } else if (combo === 0) {
+      comboEl.style.opacity = 0;
+    }
+  }
+
+  let toastTimer;
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1300);
+  }
+
+  // ----- rendering -----
+  function blockColor(hue, golden, top) {
+    if (golden) return top ? "#ffd166" : "#e0a92e";
+    return `hsl(${hue}, 55%, ${top ? 58 : 42}%)`;
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    const baseY = H - 90 + camY;   // world y=0 sits near the bottom; camera slides down as the tower grows
+
+    // tower shadow / ground glow
+    const g = ctx.createRadialGradient(W / 2, baseY + 30, 10, W / 2, baseY + 30, 220);
+    g.addColorStop(0, "rgba(120,140,255,.25)");
+    g.addColorStop(1, "transparent");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, baseY - 40, W, 260);
+
+    for (const b of tower) {
+      const y = baseY + b.y;
+      if (y < -BLOCK_H || y > H + BLOCK_H) continue;
+      ctx.fillStyle = blockColor(b.hue, b.golden, true);
+      ctx.fillRect(b.x, y, b.w, BLOCK_H);
+      ctx.fillStyle = blockColor(b.hue, b.golden, false);
+      ctx.fillRect(b.x, y + BLOCK_H * 0.65, b.w, BLOCK_H * 0.35);
+      if (b.slowMark) {
+        ctx.fillStyle = "#7ee8fa";
+        ctx.fillRect(b.x, y, b.w, 3);
+      }
+    }
+
+    if (state === "playing" && current) {
+      const y = baseY + current.y;
+      // guide line for the moving block
+      ctx.strokeStyle = "rgba(255,255,255,.12)";
+      ctx.setLineDash([4, 6]);
+      ctx.beginPath();
+      ctx.moveTo(current.x + current.w / 2, y);
+      ctx.lineTo(current.x + current.w / 2, H);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = blockColor(current.hue, current.golden, true);
+      ctx.fillRect(current.x, y, current.w, BLOCK_H);
+      ctx.fillStyle = blockColor(current.hue, current.golden, false);
+      ctx.fillRect(current.x, y + BLOCK_H * 0.65, current.w, BLOCK_H * 0.35);
+      if (current.golden) {
+        ctx.fillStyle = "rgba(255,255,255,.85)";
+        ctx.font = "16px system-ui"; ctx.textAlign = "center";
+        ctx.fillText("🌟", current.x + current.w / 2, y + 24);
+      } else if (current.slow) {
+        ctx.fillStyle = "rgba(126,232,250,.9)";
+        ctx.font = "16px system-ui"; ctx.textAlign = "center";
+        ctx.fillText("🐌", current.x + current.w / 2, y + 24);
+      }
+    }
+
+    for (const f of fallen) {
+      const y = baseY + f.y;
+      ctx.save();
+      ctx.translate(f.x + f.w / 2, y + BLOCK_H / 2);
+      ctx.rotate(f.rot || 0);
+      ctx.fillStyle = blockColor(f.hue, f.golden, false);
+      ctx.fillRect(-f.w / 2, -BLOCK_H / 2, f.w, BLOCK_H);
+      ctx.restore();
+    }
+  }
+
+  // ----- loop -----
+  let last = performance.now();
+  function loop(now) {
+    const dt = Math.min((now - last) / 1000, 0.05);
+    last = now;
+
+    if (state === "playing" && current) {
+      current.x += current.dir * currentSpeed() * dt;
+      if (current.x < -current.w * 0.6) { current.x = -current.w * 0.6; current.dir = 1; }
+      if (current.x > W - current.w * 0.4) { current.x = W - current.w * 0.4; current.dir = -1; }
+      // camera follows the top of the tower
+      const targetCam = Math.max(0, (tower.length - 5) * BLOCK_H);
+      camY += (targetCam - camY) * Math.min(1, dt * 4);
+    }
+
+    for (const f of fallen) {
+      f.vy += 1800 * dt;
+      f.y += f.vy * dt;
+      f.rot = (f.rot || 0) + (f.vr || 0) * dt;
+    }
+    fallen = fallen.filter(f => (camY + f.y) < 300);
+
+    draw();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  // ----- input -----
+  function tap(e) {
+    if (e.target.closest("button")) return;
+    if (state === "playing") drop();
+  }
+  window.addEventListener("pointerdown", tap);
+  window.addEventListener("keydown", e => {
+    if (e.code === "Space") {
+      e.preventDefault();
+      if (state === "playing") drop();
+    }
+  });
+
+  document.getElementById("startBtn").addEventListener("click", () => {
+    startScreen.classList.add("hidden");
+    newGame();
+  });
+  document.getElementById("retryBtn").addEventListener("click", () => {
+    gameOverScreen.classList.add("hidden");
+    newGame();
+  });
+})();
+</script>
+</body>
+</html>

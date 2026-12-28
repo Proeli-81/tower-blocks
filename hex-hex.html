@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Hex-Hex</title>
+<style>
+  :root { font-family: system-ui, -apple-system, sans-serif; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; flex-direction: column;
+    align-items: center; background: linear-gradient(160deg, #0f172a, #1e293b);
+    color: #e2e8f0; user-select: none; -webkit-user-select: none; touch-action: manipulation;
+  }
+  header { text-align: center; padding: 14px 10px 4px; }
+  h1 { margin: 0; font-size: 1.5rem; letter-spacing: 0.12em; font-weight: 700; color: #f8fafc; }
+  .subtitle { font-size: 0.78rem; color: #94a3b8; margin-top: 4px; }
+  .hud {
+    display: flex; gap: 10px; align-items: center; margin: 10px 0 4px; flex-wrap: wrap; justify-content: center;
+  }
+  .badge {
+    background: #334155; border-radius: 8px; padding: 6px 12px; font-size: 0.85rem; font-weight: 600;
+    color: #e2e8f0;
+  }
+  button {
+    background: #475569; color: #f1f5f9; border: none; border-radius: 8px;
+    padding: 8px 16px; font-size: 0.85rem; font-weight: 600; cursor: pointer;
+  }
+  button:hover { background: #64748b; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button.primary { background: #0ea5e9; }
+  button.primary:hover { background: #38bdf8; }
+  #boardWrap { position: relative; margin-top: 6px; }
+  canvas { display: block; border-radius: 16px; cursor: pointer; }
+  .overlay {
+    position: absolute; inset: 0; display: none; flex-direction: column; gap: 12px;
+    align-items: center; justify-content: center; border-radius: 16px;
+    background: rgba(15, 23, 42, 0.82); backdrop-filter: blur(2px); text-align: center;
+  }
+  .overlay.show { display: flex; }
+  .overlay h2 { margin: 0; font-size: 1.4rem; }
+  .hint { font-size: 0.78rem; color: #94a3b8; margin: 6px 0 2px; max-width: 420px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>HEX-HEX</h1>
+  <div class="subtitle">Tap a hex to slide it along its arrow. Clear the board.</div>
+</header>
+<div class="hud">
+  <span class="badge">Level <span id="lvl">1</span></span>
+  <span class="badge">Tiles left: <span id="remaining">0</span></span>
+  <span class="badge">Moves: <span id="moves">0</span></span>
+  <button id="undoBtn">↩ Undo</button>
+  <button id="restartBtn">⟳ Restart</button>
+</div>
+<div id="boardWrap">
+  <canvas id="board"></canvas>
+  <div class="overlay" id="winOverlay">
+    <h2>Board cleared! 🎉</h2>
+    <button class="primary" id="nextBtn">Next level →</button>
+  </div>
+  <div class="overlay" id="stuckOverlay">
+    <h2>No moves available</h2>
+    <p class="hint">Every remaining hex is blocked. Undo a few moves or restart the level.</p>
+    <button id="stuckUndoBtn">↩ Undo last move</button>
+    <button class="primary" id="stuckRestartBtn">⟳ Restart level</button>
+  </div>
+</div>
+<p class="hint">A hex slides in its arrow's direction until it leaves the board or hits another hex or a stone. All arrows share one colour; hex bodies vary.</p>
+
+<script>
+"use strict";
+
+/* ---------- Hex math (pointy-top, axial coordinates) ---------- */
+const DIRS = [
+  { q:  1, r:  0, a: 0 },            // E
+  { q:  1, r: -1, a: -Math.PI / 3 }, // NE
+  { q:  0, r: -1, a: -2 * Math.PI / 3 }, // NW
+  { q: -1, r:  0, a: Math.PI },      // W
+  { q: -1, r:  1, a: 2 * Math.PI / 3 },  // SW
+  { q:  0, r:  1, a: Math.PI / 3 },  // SE
+];
+const key = (q, r) => q + "," + r;
+const add = (q, r, d) => ({ q: q + d.q, r: r + d.r });
+
+/* ---------- Game state ---------- */
+const TILE_COLORS = ["#f87171", "#fb923c", "#fbbf24", "#a3e635", "#34d399", "#22d3ee", "#818cf8", "#e879f9", "#f472b6"];
+const ARROW_COLOR = "#0f172a";   // one single, constant arrow colour for every tile
+const STONE_COLOR = "#64748b";
+
+let level = 1, moves = 0, history = [], animating = false, won = false;
+let radius = 2, cells = new Set(), stones = new Set();
+let tiles = new Map();   // key -> {q,r,dir,color,px,py,shake,scale,fade}
+let nextId = 1;
+
+/* ---------- Canvas ---------- */
+const canvas = document.getElementById("board");
+const ctx = canvas.getContext("2d");
+let hexSize = 34;
+
+function boardShape(R) {
+  const s = new Set();
+  for (let q = -R; q <= R; q++)
+    for (let r = Math.max(-R, -q - R); r <= Math.min(R, -q + R); r++)
+      s.add(key(q, r));
+  return s;
+}
+function cellCenter(q, r) {
+  return { x: hexSize * Math.sqrt(3) * (q + r / 2), y: hexSize * 1.5 * r };
+}
+function pixelToCell(x, y) {
+  const q = (x * Math.sqrt(3) / 3 - y / 3) / hexSize;
+  const r = (y * 2 / 3) / hexSize;
+  return hexRound(q, r);
+}
+function hexRound(fq, fr) {
+  const fs = -fq - fr;
+  let rq = Math.round(fq), rr = Math.round(fr), rs = Math.round(fs);
+  const dq = Math.abs(rq - fq), dr = Math.abs(rr - fr), ds = Math.abs(rs - fs);
+  if (dq > dr && dq > ds) rq = -rr - rs;
+  else if (dr > ds) rr = -rq - rs;
+  return { q: rq, r: rr };
+}
+
+function layout() {
+  const dpr = window.devicePixelRatio || 1;
+  const R = radius;
+  const w = hexSize * Math.sqrt(3) * (2 * R + 2.2);
+  const h = hexSize * 1.5 * (2 * R + 1) + hexSize * 2.2;
+  const maxW = Math.min(window.innerWidth - 16, 640);
+  const scale = Math.min(1, maxW / w);
+  const cw = w * scale, ch = h * scale;
+  canvas.width = cw * dpr; canvas.height = ch * dpr;
+  canvas.style.width = cw + "px"; canvas.style.height = ch + "px";
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.scale(scale, scale);
+  ctx.translate(w / 2, h / 2); // board centre at canvas centre
+  return { w, h, scale };
+}
+
+/* ---------- Level generation (guaranteed solvable) ----------
+   Place tiles one by one. A tile may only be placed on a cell whose
+   slide-path to the board edge is free of already-placed tiles/stones.
+   Removing tiles in reverse placement order is then always a valid
+   solution, so every generated board is solvable. */
+function generateLevel(n) {
+  radius = Math.min(2 + Math.floor((n - 1) / 4), 4);
+  cells = boardShape(radius);
+  const tileCount = Math.min(6 + (n - 1) * 2, cells.size - 4);
+  const stoneCount = Math.min(Math.floor((n - 1) / 2), 6);
+
+  stones = new Set();
+  const cellList = [...cells];
+  let guard = 0;
+  while (stones.size < stoneCount && guard++ < 500) {
+    const k = cellList[Math.floor(Math.random() * cellList.length)];
+    if (!stones.has(k)) stones.add(k);
+  }
+
+  tiles = new Map();
+  const occupied = new Set(stones);
+  let placed = 0; guard = 0;
+  while (placed < tileCount && guard++ < 4000) {
+    const k = cellList[Math.floor(Math.random() * cellList.length)];
+    if (occupied.has(k)) continue;
+    const [q, r] = k.split(",").map(Number);
+    const d = DIRS[Math.floor(Math.random() * 6)];
+    // path to the edge must be free of earlier tiles and stones
+    let p = add(q, r, d), ok = true;
+    while (cells.has(key(p.q, p.r))) {
+      if (occupied.has(key(p.q, p.r))) { ok = false; break; }
+      p = add(p.q, p.r, d);
+    }
+    if (!ok) continue;
+    const c = cellCenter(q, r);
+    tiles.set(k, {
+      id: nextId++, q, r, dir: d, color: TILE_COLORS[Math.floor(Math.random() * TILE_COLORS.length)],
+      px: c.x, py: c.y, shake: 0, scale: 1, fade: 1
+    });
+    occupied.add(k);
+    placed++;
+  }
+  history = []; moves = 0; won = false;
+}
+
+/* ---------- Movement ---------- */
+function slidePath(q, r, d) {
+  // Returns {exit:true} if tile leaves the board, or {to:{q,r}} last free cell.
+  let cur = { q, r }, last = null;
+  for (;;) {
+    const nxt = add(cur.q, cur.r, d);
+    if (!cells.has(key(nxt.q, nxt.r))) return { exit: true, last };
+    if (tiles.has(key(nxt.q, nxt.r)) || stones.has(key(nxt.q, nxt.r)))
+      return { exit: false, to: last, blocked: last === null };
+    last = nxt; cur = nxt;
+  }
+}
+
+function tryMove(k) {
+  if (animating || won || !tiles.has(k)) return;
+  const t = tiles.get(k);
+  const res = slidePath(t.q, t.r, t.dir);
+  if (res.blocked) { t.shake = 1; return; }
+  animating = true;
+  moves++;
+  history.push({ from: k, to: res.exit ? null : key(res.to.q, res.to.r), tile: t });
+  tiles.delete(k);
+  const dest = res.exit
+    ? cellCenter(t.q + t.dir.q * 30, t.r + t.dir.r * 30)
+    : cellCenter(res.to.q, res.to.r);
+  animateTile(t, dest, res.exit, () => {
+    if (!res.exit) {
+      t.q = res.to.q; t.r = res.to.r;
+      tiles.set(key(t.q, t.r), t);
+    }
+    animating = false;
+    updateHud();
+    checkStuck();
+  });
+  updateHud();
+}
+
+function undo() {
+  if (animating || history.length === 0) return;
+  const h = history.pop();
+  moves = Math.max(0, moves - 1);
+  if (h.to) tiles.delete(h.to);
+  const t = h.tile;
+  t.fade = 1; // tile may have faded out on removal; bring it back
+  const c = cellCenter(
+    Number(h.from.split(",")[0]), Number(h.from.split(",")[1])
+  );
+  animating = true;
+  animateTile(t, c, false, () => {
+    t.q = Number(h.from.split(",")[0]); t.r = Number(h.from.split(",")[1]);
+    t.fade = 1;
+    tiles.set(h.from, t);
+    animating = false;
+    hideOverlays();
+    updateHud();
+  });
+}
+
+function hasAnyMove() {
+  for (const [k, t] of tiles)
+    if (!slidePath(t.q, t.r, t.dir).blocked) return true;
+  return false;
+}
+function checkStuck() {
+  if (tiles.size === 0) {
+    won = true;
+    document.getElementById("winOverlay").classList.add("show");
+    return;
+  }
+  if (!hasAnyMove())
+    document.getElementById("stuckOverlay").classList.add("show");
+}
+function hideOverlays() {
+  document.getElementById("winOverlay").classList.remove("show");
+  document.getElementById("stuckOverlay").classList.remove("show");
+}
+
+/* ---------- Animation ---------- */
+let anims = [];
+function animateTile(t, dest, fadeOut, done) {
+  const sx = t.px, sy = t.py;
+  const start = performance.now(), dur = 180;
+  if (fadeOut) t.leaving = true;
+  anims.push({ t, sx, sy, dx: dest.x - sx, dy: dest.y - sy, start, dur, fadeOut, done });
+}
+function stepAnims(now) {
+  for (let i = anims.length - 1; i >= 0; i--) {
+    const a = anims[i];
+    let p = (now - a.start) / a.dur;
+    if (p >= 1) p = 1;
+    const e = 1 - Math.pow(1 - p, 2); // ease-out
+    a.t.px = a.sx + a.dx * e;
+    a.t.py = a.sy + a.dy * e;
+    if (a.fadeOut) a.t.fade = 1 - p;
+    if (p === 1) { anims.splice(i, 1); if (a.done) a.done(); }
+  }
+}
+
+/* ---------- Rendering ---------- */
+function drawHex(x, y, size) {
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const ang = Math.PI / 180 * (60 * i - 30); // pointy-top
+    const px = x + size * Math.cos(ang), py = y + size * Math.sin(ang);
+    i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
+function drawArrow(x, y, angle) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.strokeStyle = ARROW_COLOR;
+  ctx.fillStyle = ARROW_COLOR;
+  ctx.lineWidth = hexSize * 0.10;
+  ctx.lineCap = "round";
+  const L = hexSize * 0.42;
+  ctx.beginPath();
+  ctx.moveTo(-L, 0); ctx.lineTo(L, 0); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(L * 0.45, -hexSize * 0.22); ctx.lineTo(L, 0); ctx.lineTo(L * 0.45, hexSize * 0.22);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+function render(now) {
+  stepAnims(now);
+  const { w, h } = layoutCache;
+  ctx.clearRect(-w / 2, -h / 2, w, h);
+
+  // board pavers
+  for (const k of cells) {
+    const [q, r] = k.split(",").map(Number);
+    const c = cellCenter(q, r);
+    drawHex(c.x, c.y, hexSize - 1.5);
+    ctx.fillStyle = "#334155";
+    ctx.fill();
+    ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 1.5; ctx.stroke();
+  }
+  // stones
+  for (const k of stones) {
+    const [q, r] = k.split(",").map(Number);
+    const c = cellCenter(q, r);
+    drawHex(c.x, c.y, hexSize - 5);
+    ctx.fillStyle = STONE_COLOR; ctx.fill();
+    ctx.strokeStyle = "#475569"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = "#cbd5e1"; ctx.font = "bold " + (hexSize * 0.5) + "px sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText("✖", c.x, c.y);
+  }
+  // tiles
+  for (const t of tiles.values()) {
+    let ox = 0;
+    if (t.shake > 0) {
+      t.shake -= 0.08;
+      ox = Math.sin(t.shake * 40) * 5 * t.shake;
+    }
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, t.fade);
+    drawHex(t.px + ox, t.py, hexSize - 5);
+    ctx.fillStyle = t.color; ctx.fill();
+    ctx.strokeStyle = "rgba(15,23,42,0.35)"; ctx.lineWidth = 2; ctx.stroke();
+    // inner highlight
+    drawHex(t.px + ox, t.py, hexSize - 11);
+    ctx.fillStyle = "rgba(255,255,255,0.18)"; ctx.fill();
+    drawArrow(t.px + ox, t.py, t.dir.a);
+    ctx.restore();
+  }
+  requestAnimationFrame(render);
+}
+
+/* ---------- HUD & input ---------- */
+function updateHud() {
+  document.getElementById("lvl").textContent = level;
+  document.getElementById("remaining").textContent = tiles.size;
+  document.getElementById("moves").textContent = moves;
+  document.getElementById("undoBtn").disabled = history.length === 0 || animating;
+}
+canvas.addEventListener("pointerdown", (e) => {
+  if (animating || won) return;
+  const rect = canvas.getBoundingClientRect();
+  const { w, h, scale } = layoutCache;
+  const x = (e.clientX - rect.left - rect.width / 2) / scale;
+  const y = (e.clientY - rect.top - rect.height / 2) / scale;
+  const cell = pixelToCell(x, y);
+  const k = key(cell.q, cell.r);
+  if (tiles.has(k)) tryMove(k);
+});
+
+document.getElementById("undoBtn").onclick = undo;
+document.getElementById("restartBtn").onclick = () => { hideOverlays(); startLevel(level); };
+document.getElementById("nextBtn").onclick = () => { hideOverlays(); startLevel(level + 1); };
+document.getElementById("stuckUndoBtn").onclick = () => { hideOverlays(); undo(); };
+document.getElementById("stuckRestartBtn").onclick = () => { hideOverlays(); startLevel(level); };
+
+let layoutCache = { w: 0, h: 0, scale: 1 };
+function startLevel(n) {
+  level = n;
+  generateLevel(n);
+  layoutCache = layout();
+  hideOverlays();
+  updateHud();
+  checkStuck(); // in case a fresh board has no moves (practically impossible)
+}
+window.addEventListener("resize", () => { layoutCache = layout(); });
+startLevel(1);
+requestAnimationFrame(render);
+</script>
+</body>
+</html>

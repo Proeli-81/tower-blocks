@@ -53,6 +53,7 @@
   <span class="badge">Level <span id="lvl">1</span></span>
   <span class="badge">Tiles left: <span id="remaining">0</span></span>
   <span class="badge">Moves: <span id="moves">0</span></span>
+  <span class="badge">⏱ <span id="time">0.0s</span></span>
   <button id="undoBtn">↩ Undo</button>
   <button id="restartBtn">⟳ Restart</button>
   <button id="muteBtn" title="Sound on/off">🔊</button>
@@ -106,7 +107,10 @@ const SCHEMES = {
 let schemeName = "light";
 
 let level = 1, moves = 0, history = [], won = false;
+let levelStart = 0, solveTime = 0, levelJump = 1; // timing analysis drives the difficulty ramp
 const DIFF_OFFSET = { easy: -2, normal: 0, hard: 3 }; // difficulty shifts the effective level
+// speed tiers in seconds per tile decide how far the next level jumps
+const FAST_SPT = 0.5, OK_SPT = 1.0; // spt < FAST_SPT -> +4, < OK_SPT -> +2, else +1
 let diff = localStorage.getItem("hexHexDiff") || "normal";
 let radius = 2, cells = new Set(), stones = new Set();
 let par = 0; // one move per tile is the par
@@ -385,9 +389,14 @@ function hasAnyMove() {
 function checkStuck() {
   if (tiles.size === 0) {
     won = true;
+    solveTime = (performance.now() - levelStart) / 1000;
+    const spt = par > 0 ? solveTime / par : 99; // seconds per tile
+    levelJump = spt < FAST_SPT ? 4 : spt < OK_SPT ? 2 : 1;
     const ws = document.getElementById("winStats");
-    ws.textContent = "Cleared in " + moves + " moves (par " + par + ")" +
-      (moves === par ? " — perfect!" : moves <= par + 2 ? " — great!" : "");
+    ws.textContent = "Cleared in " + moves + " moves (par " + par + ") in " + solveTime.toFixed(1) + "s" +
+      (moves === par ? " — perfect!" : "") +
+      " — next level +" + levelJump + (levelJump > 1 ? " (fast!)" : "");
+    document.getElementById("nextBtn").textContent = "Next level +" + levelJump + " →";
     document.getElementById("winOverlay").classList.add("show");
     return;
   }
@@ -489,8 +498,13 @@ function drawArrow(x, y, angle) {
   ctx.restore();
 }
 let lastFrame = performance.now();
+let lastTimeHud = 0;
 function render(now) {
   stepAnims(now);
+  if (!won && now - lastTimeHud > 120) { // live timer tick
+    lastTimeHud = now;
+    document.getElementById("time").textContent = ((now - levelStart) / 1000).toFixed(1) + "s";
+  }
   const { w, h } = layoutCache;
   ctx.clearRect(-w / 2, -h / 2, w, h);
 
@@ -588,6 +602,7 @@ function updateHud() {
   document.getElementById("lvl").textContent = level;
   document.getElementById("remaining").textContent = tiles.size;
   document.getElementById("moves").textContent = moves + " / " + par;
+  document.getElementById("time").textContent = (won ? solveTime : (performance.now() - levelStart) / 1000).toFixed(1) + "s";
   document.getElementById("undoBtn").disabled = history.length === 0;
 }
 canvas.addEventListener("pointerdown", (e) => {
@@ -624,7 +639,7 @@ diffBtns.forEach(b => b.addEventListener("click", () => {
   startLevel(level); // regenerate the current level at the new difficulty
 }));
 setDiff(diff);
-document.getElementById("nextBtn").onclick = () => { hideOverlays(); startLevel(level + 1); };
+document.getElementById("nextBtn").onclick = () => { hideOverlays(); startLevel(level + levelJump); };
 document.getElementById("stuckUndoBtn").onclick = () => { hideOverlays(); undo(); };
 document.getElementById("stuckRestartBtn").onclick = () => { hideOverlays(); startLevel(level); };
 
@@ -632,6 +647,8 @@ let layoutCache = { w: 0, h: 0, scale: 1 };
 function startLevel(n) {
   level = n;
   generateLevel(n);
+  levelStart = performance.now();
+  levelJump = 1;
   layoutCache = layout();
   hideOverlays();
   // staggered pop-in (purely visual — moves are allowed while it plays)

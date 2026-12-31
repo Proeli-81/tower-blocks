@@ -74,7 +74,7 @@
     <button class="primary" id="stuckRestartBtn">⟳ Restart level</button>
   </div>
 </div>
-<p class="hint">A hex slides in its arrow's direction until it leaves the board or hits another hex or a stone. Par is one move per hex — a wrong order can dead-end you, so undo and rethink. Each arrow direction has its own fixed colour; hex bodies vary.</p>
+<p class="hint">A hex slides in its arrow's direction until it leaves the board or hits another hex or a stone. Par is one move per hex — a wrong order can dead-end you, so undo and rethink. All arrows share one colour; hex bodies vary.</p>
 
 <script>
 "use strict";
@@ -92,10 +92,16 @@ const key = (q, r) => q + "," + r;
 const add = (q, r, d) => ({ q: q + d.q, r: r + d.r });
 
 /* ---------- Game state ---------- */
-const TILE_COLORS = ["#f87171", "#fb923c", "#fbbf24", "#a3e635", "#34d399", "#22d3ee", "#818cf8", "#e879f9", "#f472b6"];
-// one fixed colour per direction; index matches DIRS (E, NE, NW, W, SW, SE)
-const DIR_COLORS = ["#dc2626", "#ea580c", "#ca8a04", "#059669", "#2563eb", "#9333ea"];
 const STONE_COLOR = "#64748b";
+/* Colour schemes: the arrow colour and the tile-body palette belong together —
+   a white arrow goes with light tile bodies, a very dark arrow with dark ones
+   (the halo is always the opposite tone so the arrow stays readable).
+   Later the scheme could vary per difficulty / level range — see IDEAS.md. */
+const SCHEMES = {
+  light: { arrow: "#f8fafc", halo: "rgba(15,23,42,0.55)", tiles: ["#f87171", "#fb923c", "#fbbf24", "#a3e635", "#34d399", "#22d3ee", "#818cf8", "#e879f9", "#f472b6"] },
+  dark:  { arrow: "#0f172a", halo: "rgba(255,255,255,0.75)", tiles: ["#991b1b", "#c2410c", "#a16207", "#4d7c0f", "#047857", "#0e7490", "#4338ca", "#a21caf", "#be185d"] },
+};
+let schemeName = "light";
 
 let level = 1, moves = 0, history = [], won = false;
 const DIFF_OFFSET = { easy: -2, normal: 0, hard: 3 }; // difficulty shifts the effective level
@@ -197,7 +203,7 @@ function makeTile(k, di) {
   const c = cellCenter(q, r);
   return {
     id: nextId++, q, r, dir: DIRS[di], dirIdx: di,
-    color: TILE_COLORS[Math.floor(Math.random() * TILE_COLORS.length)],
+    color: SCHEMES[schemeName].tiles[Math.floor(Math.random() * SCHEMES[schemeName].tiles.length)],
     px: c.x, py: c.y, shake: 0, scale: 1, fade: 1, rot: 0
   };
 }
@@ -453,24 +459,25 @@ function drawHex(x, y, size) {
   }
   ctx.closePath();
 }
-function drawArrow(x, y, angle, color) {
+function drawArrow(x, y, angle) {
+  const s = SCHEMES[schemeName];
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angle);
   ctx.lineCap = "round";
   const L = hexSize * 0.42;
-  // white halo so the arrow reads on any tile body colour
-  ctx.strokeStyle = "rgba(255,255,255,0.9)";
-  ctx.fillStyle = "rgba(255,255,255,0.9)";
+  // halo in the opposite tone of the arrow, so it reads on any tile body colour
+  ctx.strokeStyle = s.halo;
+  ctx.fillStyle = s.halo;
   ctx.lineWidth = hexSize * 0.17;
   ctx.beginPath();
   ctx.moveTo(-L, 0); ctx.lineTo(L, 0); ctx.stroke();
   ctx.beginPath();
   ctx.moveTo(L * 0.5, -hexSize * 0.3); ctx.lineTo(L + 2, 0); ctx.lineTo(L * 0.5, hexSize * 0.3);
   ctx.closePath(); ctx.fill();
-  // coloured arrow: one fixed colour per direction
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
+  // one single arrow colour for all directions, from the active scheme
+  ctx.strokeStyle = s.arrow;
+  ctx.fillStyle = s.arrow;
   ctx.lineWidth = hexSize * 0.10;
   ctx.beginPath();
   ctx.moveTo(-L, 0); ctx.lineTo(L, 0); ctx.stroke();
@@ -523,7 +530,7 @@ function render(now) {
     // inner highlight
     drawHex(0, 0, hexSize - 11);
     ctx.fillStyle = "rgba(255,255,255,0.18)"; ctx.fill();
-    drawArrow(0, 0, t.dir.a, DIR_COLORS[t.dirIdx]);
+    drawArrow(0, 0, t.dir.a);
     ctx.restore();
   }
   // particles

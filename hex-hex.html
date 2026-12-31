@@ -196,7 +196,7 @@ function makeTile(k, di) {
   return {
     id: nextId++, q, r, dir: DIRS[di], dirIdx: di,
     color: TILE_COLORS[Math.floor(Math.random() * TILE_COLORS.length)],
-    px: c.x, py: c.y, shake: 0, scale: 1, fade: 1
+    px: c.x, py: c.y, shake: 0, scale: 1, fade: 1, rot: 0
   };
 }
 
@@ -309,12 +309,28 @@ function tryMove(k) {
   history.push({ from: k, to: res.exit ? null : key(res.to.q, res.to.r), tile: t });
   tiles.delete(k);
   const dest = res.exit
-    ? cellCenter(t.q + t.dir.q * 30, t.r + t.dir.r * 30)
+    ? cellCenter(t.q + t.dir.q * 40, t.r + t.dir.r * 40)
     : cellCenter(res.to.q, res.to.r);
-  animateTile(t, dest, res.exit, () => {
+  if (res.exit) {
+    // particle burst where the tile crosses the board edge
+    let eq = t.q, er = t.r, p = add(eq, er, t.dir);
+    while (cells.has(key(p.q, p.r))) { eq = p.q; er = p.r; p = add(p.q, p.r, t.dir); }
+    const ec = cellCenter(eq, er);
+    spawnBurst(ec.x, ec.y, t.color, t.dir.a);
+  }
+  const dist = Math.hypot(dest.x - t.px, dest.y - t.py);
+  animateTile(t, dest, {
+    dur: res.exit ? 380 : Math.min(320, Math.max(140, dist / 2.2)),
+    ease: res.exit ? easeIn : easeOut,       // exits fling away, landings glide to a stop
+    fadeOut: res.exit,
+    spin: res.exit ? (Math.random() < 0.5 ? -1 : 1) * 2.2 : 0,
+    scaleFrom: t.scale, scaleTo: res.exit ? 0.25 : 1
+  }, () => {
     if (!res.exit) {
       t.q = res.to.q; t.r = res.to.r;
       tiles.set(key(t.q, t.r), t);
+      // little squash on landing
+      animateTile(t, dest, { dur: 140, ease: easeOut, scaleFrom: 1.25, scaleTo: 1 }, null);
     }
     animating = false;
     updateHud();
@@ -334,7 +350,7 @@ function undo() {
     Number(h.from.split(",")[0]), Number(h.from.split(",")[1])
   );
   animating = true;
-  animateTile(t, c, false, () => {
+  animateTile(t, c, { dur: 200, ease: easeInOut, scaleFrom: t.scale, scaleTo: 1 }, () => {
     t.q = Number(h.from.split(",")[0]); t.r = Number(h.from.split(",")[1]);
     t.fade = 1;
     tiles.set(h.from, t);
@@ -367,23 +383,54 @@ function hideOverlays() {
 }
 
 /* ---------- Animation ---------- */
+const easeOut = p => 1 - Math.pow(1 - p, 3);
+const easeIn = p => p * p * p;
+const easeInOut = p => p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+const easeOutBack = p => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2); };
+
 let anims = [];
-function animateTile(t, dest, fadeOut, done) {
+function animateTile(t, dest, opts, done) {
   const sx = t.px, sy = t.py;
-  const start = performance.now(), dur = 180;
-  if (fadeOut) t.leaving = true;
-  anims.push({ t, sx, sy, dx: dest.x - sx, dy: dest.y - sy, start, dur, fadeOut, done });
+  anims.push({
+    t, sx, sy, dx: dest.x - sx, dy: dest.y - sy,
+    start: performance.now() + (opts.delay || 0),
+    dur: opts.dur || 180,
+    ease: opts.ease || easeOut,
+    fadeOut: !!opts.fadeOut,
+    spin: opts.spin || 0,
+    scaleFrom: opts.scaleFrom, scaleTo: opts.scaleTo === undefined ? 1 : opts.scaleTo,
+    done
+  });
 }
 function stepAnims(now) {
   for (let i = anims.length - 1; i >= 0; i--) {
     const a = anims[i];
     let p = (now - a.start) / a.dur;
+    if (p < 0) continue; // delayed start
     if (p >= 1) p = 1;
-    const e = 1 - Math.pow(1 - p, 2); // ease-out
+    const e = a.ease(p);
     a.t.px = a.sx + a.dx * e;
     a.t.py = a.sy + a.dy * e;
-    if (a.fadeOut) a.t.fade = 1 - p;
+    if (a.rot0 === undefined) a.rot0 = a.t.rot || 0;
+    a.t.rot = a.rot0 + a.spin * e;
+    if (a.scaleFrom !== undefined) a.t.scale = a.scaleFrom + (a.scaleTo - a.scaleFrom) * e;
+    if (a.fadeOut) a.t.fade = 1 - easeIn(p); // hold solid, then dissolve fast
     if (p === 1) { anims.splice(i, 1); if (a.done) a.done(); }
+  }
+  if (animating && anims.length === 0) animating = false;
+}
+
+/* ---------- Particles (dissolve burst when a tile exits) ---------- */
+let particles = [];
+function spawnBurst(x, y, color, dirAngle) {
+  for (let i = 0; i < 10; i++) {
+    const a = dirAngle + (Math.random() - 0.5) * 1.8;
+    const sp = 60 + Math.random() * 170;
+    particles.push({
+      x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+      rot: Math.random() * Math.PI * 2, vr: (Math.random() - 0.5) * 12,
+      size: 2.5 + Math.random() * 4.5, color, life: 1, decay: 1.5 + Math.random() * 1.5
+    });
   }
 }
 
@@ -413,6 +460,7 @@ function drawArrow(x, y, angle) {
   ctx.closePath(); ctx.fill();
   ctx.restore();
 }
+let lastFrame = performance.now();
 function render(now) {
   stepAnims(now);
   const { w, h } = layoutCache;
@@ -447,13 +495,34 @@ function render(now) {
     }
     ctx.save();
     ctx.globalAlpha = Math.max(0, t.fade);
-    drawHex(t.px + ox, t.py, hexSize - 5);
+    ctx.translate(t.px + ox, t.py);
+    ctx.rotate(t.rot || 0);
+    ctx.scale(t.scale, t.scale);
+    drawHex(0, 0, hexSize - 5);
     ctx.fillStyle = t.color; ctx.fill();
     ctx.strokeStyle = "rgba(15,23,42,0.35)"; ctx.lineWidth = 2; ctx.stroke();
     // inner highlight
-    drawHex(t.px + ox, t.py, hexSize - 11);
+    drawHex(0, 0, hexSize - 11);
     ctx.fillStyle = "rgba(255,255,255,0.18)"; ctx.fill();
-    drawArrow(t.px + ox, t.py, t.dir.a);
+    drawArrow(0, 0, t.dir.a);
+    ctx.restore();
+  }
+  // particles
+  const dt = Math.min((now - lastFrame) / 1000, 0.05);
+  lastFrame = now;
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    p.rot += p.vr * dt;
+    p.life -= p.decay * dt;
+    if (p.life <= 0) { particles.splice(i, 1); continue; }
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, p.life);
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.rot);
+    drawHex(0, 0, p.size);
+    ctx.fillStyle = p.color;
+    ctx.fill();
     ctx.restore();
   }
   requestAnimationFrame(render);
@@ -501,6 +570,14 @@ function startLevel(n) {
   generateLevel(n);
   layoutCache = layout();
   hideOverlays();
+  // staggered pop-in
+  animating = true;
+  let i = 0;
+  for (const t of tiles.values()) {
+    t.scale = 0;
+    animateTile(t, { x: t.px, y: t.py }, { dur: 260, delay: 60 + i * 45, ease: easeOutBack, scaleFrom: 0, scaleTo: 1 }, null);
+    i++;
+  }
   updateHud();
   checkStuck(); // in case a fresh board has no moves (practically impossible)
 }

@@ -47,7 +47,7 @@
 <body>
 <header>
   <h1>HEX-HEX</h1>
-  <div class="subtitle">Tap a hex to slide it along its arrow. Clear the board.</div>
+  <div class="subtitle">Tap a hex to slide it along its arrow. Clear the board in as few moves as possible.</div>
 </header>
 <div class="hud">
   <span class="badge">Level <span id="lvl">1</span></span>
@@ -63,6 +63,7 @@
   <canvas id="board"></canvas>
   <div class="overlay" id="winOverlay">
     <h2>Board cleared! 🎉</h2>
+    <p class="hint" id="winStats"></p>
     <button class="primary" id="nextBtn">Next level →</button>
   </div>
   <div class="overlay" id="stuckOverlay">
@@ -72,7 +73,7 @@
     <button class="primary" id="stuckRestartBtn">⟳ Restart level</button>
   </div>
 </div>
-<p class="hint">A hex slides in its arrow's direction until it leaves the board or hits another hex or a stone. All arrows share one colour; hex bodies vary.</p>
+<p class="hint">A hex slides in its arrow's direction until it leaves the board or hits another hex or a stone. Par is one move per hex — a wrong order can dead-end you, so undo and rethink. All arrows share one colour; hex bodies vary.</p>
 
 <script>
 "use strict";
@@ -98,6 +99,7 @@ let level = 1, moves = 0, history = [], animating = false, won = false;
 const DIFF_OFFSET = { easy: -2, normal: 0, hard: 3 }; // difficulty shifts the effective level
 let diff = localStorage.getItem("hexHexDiff") || "normal";
 let radius = 2, cells = new Set(), stones = new Set();
+let par = 0; // one move per tile is the par
 let tiles = new Map();   // key -> {q,r,dir,color,px,py,shake,scale,fade}
 let nextId = 1;
 
@@ -146,11 +148,14 @@ function layout() {
   return { w, h, scale };
 }
 
-/* ---------- Level generation (guaranteed solvable) ----------
-   Place tiles one by one. A tile may only be placed on a cell whose
-   slide-path to the board edge is free of already-placed tiles/stones.
-   Removing tiles in reverse placement order is then always a valid
-   solution, so every generated board is solvable. */
+/* ---------- Level generation ----------
+   Tiles are placed randomly (any free cell, any direction). Random boards
+   have real move-order dependencies: moving one tile can block another
+   tile's exit and dead-end the board, so the player must find the right
+   order. Every candidate board is proven solvable by a DFS solver before
+   it is used, and boards where (almost) every tile can exit immediately
+   are rejected as trivial. If no random board passes, fall back to the
+   constructive method, which is always solvable. */
 function generateLevel(n) {
   // The base curve ramps up quickly from level 1; the chosen difficulty
   // shifts the effective level (easy -2, normal +0, hard +3).
@@ -168,44 +173,131 @@ function generateLevel(n) {
     if (!stones.has(k)) stones.add(k);
   }
 
-  tiles = new Map();
-  const occupied = new Set(stones);
-  let placed = 0; guard = 0;
-  while (placed < tileCount && guard++ < 4000) {
-    const k = cellList[Math.floor(Math.random() * cellList.length)];
-    if (occupied.has(k)) continue;
-    const [q, r] = k.split(",").map(Number);
-    const d = DIRS[Math.floor(Math.random() * 6)];
-    // path to the edge must be free of earlier tiles and stones
-    let p = add(q, r, d), ok = true;
-    while (cells.has(key(p.q, p.r))) {
-      if (occupied.has(key(p.q, p.r))) { ok = false; break; }
-      p = add(p.q, p.r, d);
-    }
-    if (!ok) continue;
-    const c = cellCenter(q, r);
-    tiles.set(k, {
-      id: nextId++, q, r, dir: d, color: TILE_COLORS[Math.floor(Math.random() * TILE_COLORS.length)],
-      px: c.x, py: c.y, shake: 0, scale: 1, fade: 1
-    });
-    occupied.add(k);
-    placed++;
+  const minBlocked = Math.min(2 + Math.floor((eff - 1) / 2), Math.max(1, tileCount - 1));
+  let best = null, bestBlocked = -1, anySolvable = null;
+  for (let a = 0; a < 15; a++) {
+    const cand = randomBoard(cellList, tileCount);
+    if (!cand) continue;
+    const b = countNonExiting(cand);
+    if (b < 1) continue; // every tile exits immediately -> trivial board
+    if (!solvable(cand, 10000)) continue;
+    if (!anySolvable) anySolvable = cand;
+    if (b >= minBlocked) { best = cand; break; }
+    if (b > bestBlocked) { best = cand; bestBlocked = b; }
   }
+  tiles = best || anySolvable || constructiveBoard(cellList, tileCount);
+  par = tiles.size;
   history = []; moves = 0; won = false;
 }
 
+function makeTile(k, di) {
+  const [q, r] = k.split(",").map(Number);
+  const c = cellCenter(q, r);
+  return {
+    id: nextId++, q, r, dir: DIRS[di], dirIdx: di,
+    color: TILE_COLORS[Math.floor(Math.random() * TILE_COLORS.length)],
+    px: c.x, py: c.y, shake: 0, scale: 1, fade: 1
+  };
+}
+
+function randomBoard(cellList, count) {
+  const m = new Map();
+  const occ = new Set(stones);
+  let guard = 0;
+  while (m.size < count && guard++ < 4000) {
+    const k = cellList[Math.floor(Math.random() * cellList.length)];
+    if (occ.has(k)) continue;
+    m.set(k, makeTile(k, Math.floor(Math.random() * 6)));
+    occ.add(k);
+  }
+  return m.size === count ? m : null;
+}
+
+function constructiveBoard(cellList, count) {
+  // Fallback: place tiles whose slide-path to the edge is free of earlier
+  // tiles/stones, so removing them in reverse placement order always works.
+  const m = new Map();
+  const occ = new Set(stones);
+  let placed = 0, guard = 0;
+  while (placed < count && guard++ < 4000) {
+    const k = cellList[Math.floor(Math.random() * cellList.length)];
+    if (occ.has(k)) continue;
+    const di = Math.floor(Math.random() * 6);
+    const [q, r] = k.split(",").map(Number);
+    if (!slideOn(q, r, DIRS[di], occ).exit) continue;
+    m.set(k, makeTile(k, di));
+    occ.add(k);
+    placed++;
+  }
+  return m;
+}
+
+function countNonExiting(m) {
+  let c = 0;
+  for (const [k, t] of m) {
+    const [q, r] = k.split(",").map(Number);
+    if (!slideOn(q, r, t.dir, m).exit) c++;
+  }
+  return c;
+}
+
+function encodeState(m) {
+  const a = [];
+  for (const [k, v] of m) a.push(k + ":" + (typeof v === "number" ? v : v.dirIdx));
+  a.sort();
+  return a.join("|");
+}
+
+/* DFS over board states (encoded as sorted "q,r:dirIdx" strings).
+   Returns true if the board can be cleared within nodeCap expansions. */
+function solvable(startMap, nodeCap) {
+  const seen = new Set();
+  const stack = [encodeState(startMap)];
+  let nodes = 0;
+  while (stack.length) {
+    const enc = stack.pop();
+    if (enc === "") return true;
+    if (seen.has(enc)) continue;
+    seen.add(enc);
+    if (++nodes > nodeCap) return false;
+    const cur = new Map();
+    for (const part of enc.split("|")) {
+      const i = part.lastIndexOf(":");
+      cur.set(part.slice(0, i), Number(part.slice(i + 1)));
+    }
+    const exits = [], stays = [];
+    for (const [k, di] of cur) {
+      const [q, r] = k.split(",").map(Number);
+      const res = slideOn(q, r, DIRS[di], cur);
+      if (res.blocked) continue;
+      const next = new Map(cur);
+      next.delete(k);
+      if (!res.exit) next.set(key(res.to.q, res.to.r), di);
+      const ne = encodeState(next);
+      if (!seen.has(ne)) (res.exit ? exits : stays).push(ne);
+    }
+    // stack is LIFO: push stays first so exiting moves are explored first
+    for (let i = stays.length - 1; i >= 0; i--) stack.push(stays[i]);
+    for (let i = exits.length - 1; i >= 0; i--) stack.push(exits[i]);
+  }
+  return false;
+}
+
 /* ---------- Movement ---------- */
-function slidePath(q, r, d) {
-  // Returns {exit:true} if tile leaves the board, or {to:{q,r}} last free cell.
+function slideOn(q, r, d, blockers) {
+  // blockers: Map or Set of occupied cell keys (tiles). Stones are global.
+  // Returns {exit:true} if the tile leaves the board, or {to:{q,r}} last free cell.
   let cur = { q, r }, last = null;
   for (;;) {
     const nxt = add(cur.q, cur.r, d);
-    if (!cells.has(key(nxt.q, nxt.r))) return { exit: true, last };
-    if (tiles.has(key(nxt.q, nxt.r)) || stones.has(key(nxt.q, nxt.r)))
+    const nk = key(nxt.q, nxt.r);
+    if (!cells.has(nk)) return { exit: true, to: last };
+    if (blockers.has(nk) || stones.has(nk))
       return { exit: false, to: last, blocked: last === null };
     last = nxt; cur = nxt;
   }
 }
+function slidePath(q, r, d) { return slideOn(q, r, d, tiles); }
 
 function tryMove(k) {
   if (animating || won || !tiles.has(k)) return;
@@ -260,6 +352,9 @@ function hasAnyMove() {
 function checkStuck() {
   if (tiles.size === 0) {
     won = true;
+    const ws = document.getElementById("winStats");
+    ws.textContent = "Cleared in " + moves + " moves (par " + par + ")" +
+      (moves === par ? " — perfect!" : moves <= par + 2 ? " — great!" : "");
     document.getElementById("winOverlay").classList.add("show");
     return;
   }
@@ -368,7 +463,7 @@ function render(now) {
 function updateHud() {
   document.getElementById("lvl").textContent = level;
   document.getElementById("remaining").textContent = tiles.size;
-  document.getElementById("moves").textContent = moves;
+  document.getElementById("moves").textContent = moves + " / " + par;
   document.getElementById("undoBtn").disabled = history.length === 0 || animating;
 }
 canvas.addEventListener("pointerdown", (e) => {

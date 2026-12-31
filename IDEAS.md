@@ -14,4 +14,5 @@ Game ideas for the hub. Move an idea to **In progress** when it gets its own
 
 ## Ideas
 
+- Hex-Hex arrow colours: each direction now has one fixed colour (done). Future: different colour schemes per difficulty or level range (e.g. pastel for easy, high-contrast for hard), possibly a scheme picker in the HUD.
 - _Add the next idea here — one line each: genre, core mechanic, why it's fun._

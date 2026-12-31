@@ -74,7 +74,7 @@
     <button class="primary" id="stuckRestartBtn">⟳ Restart level</button>
   </div>
 </div>
-<p class="hint">A hex slides in its arrow's direction until it leaves the board or hits another hex or a stone. Par is one move per hex — a wrong order can dead-end you, so undo and rethink. All arrows share one colour; hex bodies vary.</p>
+<p class="hint">A hex slides in its arrow's direction until it leaves the board or hits another hex or a stone. Par is one move per hex — a wrong order can dead-end you, so undo and rethink. Each arrow direction has its own fixed colour; hex bodies vary.</p>
 
 <script>
 "use strict";
@@ -93,7 +93,8 @@ const add = (q, r, d) => ({ q: q + d.q, r: r + d.r });
 
 /* ---------- Game state ---------- */
 const TILE_COLORS = ["#f87171", "#fb923c", "#fbbf24", "#a3e635", "#34d399", "#22d3ee", "#818cf8", "#e879f9", "#f472b6"];
-const ARROW_COLOR = "#0f172a";   // one single, constant arrow colour for every tile
+// one fixed colour per direction; index matches DIRS (E, NE, NW, W, SW, SE)
+const DIR_COLORS = ["#dc2626", "#ea580c", "#ca8a04", "#059669", "#2563eb", "#9333ea"];
 const STONE_COLOR = "#64748b";
 
 let level = 1, moves = 0, history = [], animating = false, won = false;
@@ -450,15 +451,25 @@ function drawHex(x, y, size) {
   }
   ctx.closePath();
 }
-function drawArrow(x, y, angle) {
+function drawArrow(x, y, angle, color) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angle);
-  ctx.strokeStyle = ARROW_COLOR;
-  ctx.fillStyle = ARROW_COLOR;
-  ctx.lineWidth = hexSize * 0.10;
   ctx.lineCap = "round";
   const L = hexSize * 0.42;
+  // white halo so the arrow reads on any tile body colour
+  ctx.strokeStyle = "rgba(255,255,255,0.9)";
+  ctx.fillStyle = "rgba(255,255,255,0.9)";
+  ctx.lineWidth = hexSize * 0.17;
+  ctx.beginPath();
+  ctx.moveTo(-L, 0); ctx.lineTo(L, 0); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(L * 0.5, -hexSize * 0.3); ctx.lineTo(L + 2, 0); ctx.lineTo(L * 0.5, hexSize * 0.3);
+  ctx.closePath(); ctx.fill();
+  // coloured arrow: one fixed colour per direction
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = hexSize * 0.10;
   ctx.beginPath();
   ctx.moveTo(-L, 0); ctx.lineTo(L, 0); ctx.stroke();
   ctx.beginPath();
@@ -510,7 +521,7 @@ function render(now) {
     // inner highlight
     drawHex(0, 0, hexSize - 11);
     ctx.fillStyle = "rgba(255,255,255,0.18)"; ctx.fill();
-    drawArrow(0, 0, t.dir.a);
+    drawArrow(0, 0, t.dir.a, DIR_COLORS[t.dirIdx]);
     ctx.restore();
   }
   // particles

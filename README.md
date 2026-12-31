@@ -19,7 +19,7 @@ nothing to install. Add a file, link it from the hub, done.
 | Game | File | Status | What it is |
 |---|---|---|---|
 | Tower Blocks | `tower-blocks.html` | playable | Tap to drop the moving block and stack the tower. Perfect stacks build combos and regrow the tower; golden blocks double points, slow-mo blocks ease the next drop. Easy / Normal / Hard difficulty, best score saved in `localStorage`. |
-| Hex-Hex | `hex-hex.html` | playable | Tap a hex to slide it along its arrow until it leaves the board or hits another hex or a stone. Randomly generated boards that a built-in solver proves solvable before use — tiles can dead-end each other, so move order matters. Includes undo, a moves-vs-par counter, a stuck-detector, an Easy/Normal/Hard difficulty selector (persisted in `localStorage`), and animated slides, edge-dissolve particle bursts and staggered pop-ins. |
+| Hex-Hex | `hex-hex.html` | playable | Tap a hex to slide it along its arrow until it leaves the board or hits another hex or a stone. Randomly generated boards that a built-in solver proves solvable before use — tiles can dead-end each other, so move order matters. Includes undo, a moves-vs-par counter, a stuck-detector, an Easy/Normal/Hard difficulty selector (persisted in `localStorage`), and animated slides, edge-dissolve particle bursts and staggered pop-ins. Clicks during an animation are queued and replayed in order; WebAudio sound effects (dissolve on exit, blop on impact) with a persisted mute toggle. |
 
 ## Add a new game
 

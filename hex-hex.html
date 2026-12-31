@@ -97,12 +97,11 @@ const TILE_COLORS = ["#f87171", "#fb923c", "#fbbf24", "#a3e635", "#34d399", "#22
 const DIR_COLORS = ["#dc2626", "#ea580c", "#ca8a04", "#059669", "#2563eb", "#9333ea"];
 const STONE_COLOR = "#64748b";
 
-let level = 1, moves = 0, history = [], animating = false, won = false;
+let level = 1, moves = 0, history = [], won = false;
 const DIFF_OFFSET = { easy: -2, normal: 0, hard: 3 }; // difficulty shifts the effective level
 let diff = localStorage.getItem("hexHexDiff") || "normal";
 let radius = 2, cells = new Set(), stones = new Set();
 let par = 0; // one move per tile is the par
-let moveQueue = []; // tile ids clicked while an animation is still running
 let tiles = new Map();   // key -> {q,r,dir,color,px,py,shake,scale,fade}
 let nextId = 1;
 
@@ -303,18 +302,25 @@ function slideOn(q, r, d, blockers) {
 function slidePath(q, r, d) { return slideOn(q, r, d, tiles); }
 
 function tryMove(k) {
-  if (animating || won || !tiles.has(k)) return;
+  if (won || !tiles.has(k)) return;
   const t = tiles.get(k);
+  if (t.moving) return; // already sliding — extra clicks on it are ignored
   const res = slidePath(t.q, t.r, t.dir);
   if (res.blocked) { t.shake = 1; return; }
   if (res.exit) sfxDissolve();
-  animating = true;
   moves++;
   history.push({ from: k, to: res.exit ? null : key(res.to.q, res.to.r), tile: t });
+  // Logic is instant, only the visual slides: the tile logically occupies its
+  // destination right away, so parallel moves can never collide.
+  const fromPx = t.px, fromPy = t.py;
   tiles.delete(k);
+  if (!res.exit) {
+    t.q = res.to.q; t.r = res.to.r;
+    tiles.set(key(t.q, t.r), t);
+  }
   const dest = res.exit
     ? cellCenter(t.q + t.dir.q * 40, t.r + t.dir.r * 40)
-    : cellCenter(res.to.q, res.to.r);
+    : cellCenter(t.q, t.r);
   if (res.exit) {
     // particle burst where the tile crosses the board edge
     let eq = t.q, er = t.r, p = add(eq, er, t.dir);
@@ -322,7 +328,8 @@ function tryMove(k) {
     const ec = cellCenter(eq, er);
     spawnBurst(ec.x, ec.y, t.color, t.dir.a);
   }
-  const dist = Math.hypot(dest.x - t.px, dest.y - t.py);
+  const dist = Math.hypot(dest.x - fromPx, dest.y - fromPy);
+  t.moving = true;
   animateTile(t, dest, {
     dur: res.exit ? 380 : Math.min(320, Math.max(140, dist / 2.2)),
     ease: res.exit ? easeIn : easeOut,       // exits fling away, landings glide to a stop
@@ -330,41 +337,36 @@ function tryMove(k) {
     spin: res.exit ? (Math.random() < 0.5 ? -1 : 1) * 2.2 : 0,
     scaleFrom: t.scale, scaleTo: res.exit ? 0.25 : 1
   }, () => {
+    t.moving = false;
     if (!res.exit) {
-      t.q = res.to.q; t.r = res.to.r;
-      tiles.set(key(t.q, t.r), t);
       sfxBlop(); // impact with another tile / stone
       // little squash on landing
       animateTile(t, dest, { dur: 140, ease: easeOut, scaleFrom: 1.25, scaleTo: 1 }, null);
     }
-    animating = false;
-    updateHud();
-    checkStuck();
-    pumpQueue(); // play clicks that arrived while this animation was running
   });
   updateHud();
+  checkStuck();
 }
 
 function undo() {
-  if (animating || history.length === 0) return;
-  const h = history.pop();
-  moves = Math.max(0, moves - 1);
-  if (h.to) tiles.delete(h.to);
-  const t = h.tile;
-  t.fade = 1; // tile may have faded out on removal; bring it back
-  const c = cellCenter(
-    Number(h.from.split(",")[0]), Number(h.from.split(",")[1])
-  );
-  animating = true;
-  animateTile(t, c, { dur: 200, ease: easeInOut, scaleFrom: t.scale, scaleTo: 1 }, () => {
-    t.q = Number(h.from.split(",")[0]); t.r = Number(h.from.split(",")[1]);
-    t.fade = 1;
+  if (won) return;
+  while (history.length) {
+    const h = history.pop();
+    const [fq, fr] = h.from.split(",").map(Number);
+    if (tiles.has(h.from) && tiles.get(h.from) !== h.tile) continue; // cell re-occupied meanwhile; skip this entry
+    moves = Math.max(0, moves - 1);
+    const t = h.tile;
+    if (h.to) tiles.delete(h.to);
+    t.fade = 1; // tile may have dissolved on exit; bring it back
+    t.q = fq; t.r = fr;
     tiles.set(h.from, t);
-    animating = false;
+    t.moving = true;
+    animateTile(t, cellCenter(fq, fr), { dur: 200, ease: easeInOut, scaleFrom: t.scale, scaleTo: 1 }, () => { t.moving = false; });
     hideOverlays();
     updateHud();
-    pumpQueue();
-  });
+    checkStuck();
+    return;
+  }
 }
 
 function hasAnyMove() {
@@ -397,6 +399,7 @@ const easeOutBack = p => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math
 
 let anims = [];
 function animateTile(t, dest, opts, done) {
+  anims = anims.filter(a => a.t !== t); // retarget: replace any running animation of this tile
   const sx = t.px, sy = t.py;
   anims.push({
     t, sx, sy, dx: dest.x - sx, dy: dest.y - sy,
@@ -424,7 +427,6 @@ function stepAnims(now) {
     if (a.fadeOut) a.t.fade = 1 - easeIn(p); // hold solid, then dissolve fast
     if (p === 1) { anims.splice(i, 1); if (a.done) a.done(); }
   }
-  if (animating && anims.length === 0) { animating = false; pumpQueue(); }
 }
 
 /* ---------- Particles (dissolve burst when a tile exits) ---------- */
@@ -577,29 +579,7 @@ function updateHud() {
   document.getElementById("lvl").textContent = level;
   document.getElementById("remaining").textContent = tiles.size;
   document.getElementById("moves").textContent = moves + " / " + par;
-  document.getElementById("undoBtn").disabled = history.length === 0 || animating;
-}
-function tileAtPoint(x, y) {
-  const c = pixelToCell(x, y);
-  const k = key(c.q, c.r);
-  if (tiles.has(k)) return tiles.get(k);
-  // a tile mid-animation is not in `tiles` yet — match it by its current pixel position
-  for (const a of anims) {
-    const tc = pixelToCell(a.t.px, a.t.py);
-    if (key(tc.q, tc.r) === k) return a.t;
-  }
-  return null;
-}
-function pumpQueue() {
-  if (animating || won) return;
-  while (moveQueue.length) {
-    const id = moveQueue.shift();
-    let t = null;
-    for (const tt of tiles.values()) if (tt.id === id) { t = tt; break; }
-    if (!t) continue; // that tile left the board meanwhile
-    tryMove(key(t.q, t.r));
-    return; // tryMove locked the input again; the rest of the queue runs on the next completion
-  }
+  document.getElementById("undoBtn").disabled = history.length === 0;
 }
 canvas.addEventListener("pointerdown", (e) => {
   if (won) return;
@@ -607,14 +587,9 @@ canvas.addEventListener("pointerdown", (e) => {
   const { scale } = layoutCache;
   const x = (e.clientX - rect.left - rect.width / 2) / scale;
   const y = (e.clientY - rect.top - rect.height / 2) / scale;
-  const t = tileAtPoint(x, y);
-  if (!t) return;
-  if (animating) {
-    // animation still running: remember the click, play it as soon as the board is ready
-    if (!moveQueue.includes(t.id) && moveQueue.length < 10) moveQueue.push(t.id);
-  } else {
-    tryMove(key(t.q, t.r));
-  }
+  const c = pixelToCell(x, y);
+  const k = key(c.q, c.r);
+  if (tiles.has(k)) tryMove(k);
 });
 
 document.getElementById("undoBtn").onclick = undo;
@@ -650,9 +625,7 @@ function startLevel(n) {
   generateLevel(n);
   layoutCache = layout();
   hideOverlays();
-  moveQueue = [];
-  // staggered pop-in
-  animating = true;
+  // staggered pop-in (purely visual — moves are allowed while it plays)
   let i = 0;
   for (const t of tiles.values()) {
     t.scale = 0;

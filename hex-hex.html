@@ -30,6 +30,8 @@
   button:disabled { opacity: 0.45; cursor: default; }
   button.primary { background: #0ea5e9; }
   button.primary:hover { background: #38bdf8; }
+  .diffBtn { padding: 8px 12px; }
+  .diffBtn.active { background: #0ea5e9; color: #fff; }
   #boardWrap { position: relative; margin-top: 6px; }
   canvas { display: block; border-radius: 16px; cursor: pointer; }
   .overlay {
@@ -53,6 +55,9 @@
   <span class="badge">Moves: <span id="moves">0</span></span>
   <button id="undoBtn">↩ Undo</button>
   <button id="restartBtn">⟳ Restart</button>
+  <button class="diffBtn" data-d="easy">🐢 Easy</button>
+  <button class="diffBtn" data-d="normal">Normal</button>
+  <button class="diffBtn" data-d="hard">🔥 Hard</button>
 </div>
 <div id="boardWrap">
   <canvas id="board"></canvas>
@@ -90,6 +95,8 @@ const ARROW_COLOR = "#0f172a";   // one single, constant arrow colour for every 
 const STONE_COLOR = "#64748b";
 
 let level = 1, moves = 0, history = [], animating = false, won = false;
+const DIFF_OFFSET = { easy: -2, normal: 0, hard: 3 }; // difficulty shifts the effective level
+let diff = localStorage.getItem("hexHexDiff") || "normal";
 let radius = 2, cells = new Set(), stones = new Set();
 let tiles = new Map();   // key -> {q,r,dir,color,px,py,shake,scale,fade}
 let nextId = 1;
@@ -145,10 +152,13 @@ function layout() {
    Removing tiles in reverse placement order is then always a valid
    solution, so every generated board is solvable. */
 function generateLevel(n) {
-  radius = Math.min(2 + Math.floor((n - 1) / 4), 4);
+  // The base curve ramps up quickly from level 1; the chosen difficulty
+  // shifts the effective level (easy -2, normal +0, hard +3).
+  const eff = Math.max(1, n + (DIFF_OFFSET[diff] || 0));
+  radius = Math.min(2 + Math.floor((eff - 1) / 3), 4);
   cells = boardShape(radius);
-  const tileCount = Math.min(6 + (n - 1) * 2, cells.size - 4);
-  const stoneCount = Math.min(Math.floor((n - 1) / 2), 6);
+  const tileCount = Math.min(8 + (eff - 1) * 2, cells.size - 4);
+  const stoneCount = Math.min(1 + Math.floor((eff - 1) / 2), 6);
 
   stones = new Set();
   const cellList = [...cells];
@@ -374,6 +384,18 @@ canvas.addEventListener("pointerdown", (e) => {
 
 document.getElementById("undoBtn").onclick = undo;
 document.getElementById("restartBtn").onclick = () => { hideOverlays(); startLevel(level); };
+const diffBtns = document.querySelectorAll(".diffBtn");
+function setDiff(d) {
+  diff = d;
+  localStorage.setItem("hexHexDiff", d);
+  diffBtns.forEach(b => b.classList.toggle("active", b.dataset.d === d));
+}
+diffBtns.forEach(b => b.addEventListener("click", () => {
+  setDiff(b.dataset.d);
+  hideOverlays();
+  startLevel(level); // regenerate the current level at the new difficulty
+}));
+setDiff(diff);
 document.getElementById("nextBtn").onclick = () => { hideOverlays(); startLevel(level + 1); };
 document.getElementById("stuckUndoBtn").onclick = () => { hideOverlays(); undo(); };
 document.getElementById("stuckRestartBtn").onclick = () => { hideOverlays(); startLevel(level); };

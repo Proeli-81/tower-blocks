@@ -19,7 +19,7 @@ nothing to install. Add a file, link it from the hub, done.
 | Game | File | Status | What it is |
 |---|---|---|---|
 | Tower Blocks | `tower-blocks.html` | playable | Tap to drop the moving block and stack the tower. Perfect stacks build combos and regrow the tower; golden blocks double points, slow-mo blocks ease the next drop. Easy / Normal / Hard difficulty, best score saved in `localStorage`. |
-| Hex-Hex | `hex-hex.html` | playable | Tap a hex to slide it along its arrow until it leaves the board or hits another hex or a stone. Procedurally generated levels that are guaranteed solvable, with undo, move counter and a stuck-detector. |
+| Hex-Hex | `hex-hex.html` | playable | Tap a hex to slide it along its arrow until it leaves the board or hits another hex or a stone. Procedurally generated levels that are guaranteed solvable, with undo, move counter, a stuck-detector and an Easy/Normal/Hard difficulty selector (persisted in `localStorage`). |
 
 ## Add a new game
 

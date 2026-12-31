@@ -74,7 +74,7 @@
     <button class="primary" id="stuckRestartBtn">⟳ Restart level</button>
   </div>
 </div>
-<p class="hint">A hex slides in its arrow's direction until it leaves the board or hits another hex or a stone. Par is one move per hex — a wrong order can dead-end you, so undo and rethink. All arrows share one colour; hex bodies vary.</p>
+<p class="hint">A hex slides in its arrow's direction until it leaves the board or hits another hex or a stone. Par is one move per hex — a wrong order can dead-end you, so undo and rethink. All arrows share one colour; each arrow direction has its own fixed body colour.</p>
 
 <script>
 "use strict";
@@ -93,13 +93,15 @@ const add = (q, r, d) => ({ q: q + d.q, r: r + d.r });
 
 /* ---------- Game state ---------- */
 const STONE_COLOR = "#64748b";
-/* Colour schemes: the arrow colour and the tile-body palette belong together —
-   a white arrow goes with light tile bodies, a very dark arrow with dark ones
-   (the halo is always the opposite tone so the arrow stays readable).
-   Later the scheme could vary per difficulty / level range — see IDEAS.md. */
+/* Colour schemes: all arrows share one arrow colour; each arrow direction has
+   its own fixed body colour (dirTiles[i] = body of tiles with DIRS[i], i.e.
+   E, NE, NW, W, SW, SE), so same-direction tiles always look the same.
+   The arrow colour and the body palette belong together: a white arrow goes with
+   light bodies, a very dark arrow with dark ones (halo = opposite tone, keeps the
+   arrow readable). Later the scheme could vary per difficulty / level range — see IDEAS.md. */
 const SCHEMES = {
-  light: { arrow: "#f8fafc", halo: "rgba(15,23,42,0.55)", tiles: ["#f87171", "#fb923c", "#fbbf24", "#a3e635", "#34d399", "#22d3ee", "#818cf8", "#e879f9", "#f472b6"] },
-  dark:  { arrow: "#0f172a", halo: "rgba(255,255,255,0.75)", tiles: ["#991b1b", "#c2410c", "#a16207", "#4d7c0f", "#047857", "#0e7490", "#4338ca", "#a21caf", "#be185d"] },
+  light: { arrow: "#f8fafc", halo: "rgba(15,23,42,0.55)", dirTiles: ["#dc2626", "#ea580c", "#ca8a04", "#059669", "#2563eb", "#9333ea"] },
+  dark:  { arrow: "#0f172a", halo: "rgba(255,255,255,0.75)", dirTiles: ["#7f1d1d", "#9a3412", "#854d0e", "#064e3b", "#1e3a8a", "#701a75"] },
 };
 let schemeName = "light";
 
@@ -203,7 +205,7 @@ function makeTile(k, di) {
   const c = cellCenter(q, r);
   return {
     id: nextId++, q, r, dir: DIRS[di], dirIdx: di,
-    color: SCHEMES[schemeName].tiles[Math.floor(Math.random() * SCHEMES[schemeName].tiles.length)],
+    color: SCHEMES[schemeName].dirTiles[di], // body colour is fixed per arrow direction
     px: c.x, py: c.y, shake: 0, scale: 1, fade: 1, rot: 0
   };
 }
